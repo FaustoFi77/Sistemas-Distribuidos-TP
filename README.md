@@ -120,3 +120,92 @@ npm run build
 
 - [README del Backend](./backend/README.md)
 - [README del Frontend](./frontend/README.md)
+
+## Firmware y simulación (Wokwi)
+
+El segmento embebido se divide en dos proyectos independientes de Wokwi que comparten las capas de protocolo (`protocolo.h`) y radio simulada (`radio.h`):
+
+* **`Collar/` (`Collar.ino`):** interpreta sentencias NMEA simuladas, arma tramas binarias de telemetría (protocolo LoRa v1) y responde comandos con confirmación (`ACK`). Su identificador fijo del grupo es `0x0301`.
+* **`Unidad de Usuario/` (`Unidad.ino`, `ovenbird.h`, `ble_profile.h`):** ESP32 que recibe las tramas del collar por puerto serie (`RadioSim`), valida integridad y secuencia, gestiona alertas locales de enlace/RSSI y publica la telemetría en **Ovenbird IoT Cloud** por Wi-Fi (`Wokwi-GUEST` → HTTPS `/v1/ingest`).
+
+Al iniciar la Unidad en Wokwi ejecuta un autotest interno contra los vectores del protocolo (`9/9 PASS`).
+
+---
+
+### Flujo de funcionamiento en simulación
+
+1. El **Collar** imprime por Monitor Serie las tramas LoRa en hexadecimal.
+2. En la **Unidad**, esas líneas HEX se pegan en el Monitor Serie (`115200 bps`, acepta con o sin espacios; omitir líneas de comentarios `#`).
+3. La Unidad valida encabezado, `CRC-16`, `DEV_ID` y secuencia; luego envía el reporte a Ovenbird Cloud (`HTTP 200`, `{"accepted":1,"rejected":[]}`).
+4. El **Backend** consume los datos desde Ovenbird, evalúa las zonas seguras y actualiza el mapa/alertas en el **Frontend**.
+
+---
+
+### Qué cambiar para pruebas cruzadas (interoperabilidad)
+
+No hace falta modificar lógica ni parsers. Según el consenso, toda prueba entre grupos se resuelve ajustando parámetros de configuración:
+
+| Qué se va a probar | Archivo | Variables a modificar | Notas |
+| :--- | :--- | :--- | :--- |
+| **Collar de otro grupo → Nuestra Unidad** | `Unidad.ino` | `GRUPO_COLLAR_VINCULADO`<br>`NUM_COLLAR_VINCULADO` | Forma `DEV_ID = (grupo << 8) \| collar` (ej.: Grupo 2, collar 1 → `2, 1` = `0x0201`). **Nunca se modifica el `DEV_ID` del Collar.** |
+| **Nuestra Unidad → Backend/cuenta nueva** | `ovenbird.h` | `OB_DEVICE_UID`<br>`OB_PAIRING_CODE`<br>`OB_BRIDGE_TOKEN` | Usar un `OB_DEVICE_UID` nuevo para evitar que Ovenbird conserve un `createdAt` viejo fuera de la ventana de 10 min del Backend. |
+
+#### Emparejamiento con Ovenbird Cloud (`ovenbird.h`)
+
+1. **Primera corrida:** generar un código de emparejamiento en el Frontend (vence a los 10 min), pegarlo en `OB_PAIRING_CODE`, dejar `OB_BRIDGE_TOKEN = ""` y dar **Play**. La consola imprimirá el `bridgeToken` asignado.
+2. **Corridas siguientes:** detener Wokwi, vaciar `OB_PAIRING_CODE`, pegar el token en `OB_BRIDGE_TOKEN` y volver a dar **Play**. Vincular la unidad a una mascota desde el Frontend.
+
+---
+
+### Comandos y pruebas por Monitor Serie (Unidad)
+
+Además de pegar tramas HEX del Collar, el Monitor Serie de la Unidad acepta atajos para simular eventos de radio y comandos desde la app:
+
+| Comando en consola | Acción |
+| :--- | :--- |
+| `RSSI:-120` | Cambia el RSSI simulado (dBm) para probar advertencia de señal débil. |
+| `APP:FIND,10` | Emite comando `FIND_ME` por `10` s (`0..60`; `0` apaga). |
+| `APP:INT,15` | Emite comando `SET_INTERVAL` a `15` s (`5..3600`) y ajusta `T_offline` al recibir `ACK_OK`. |
+| `APP:REQ` | Emite `REQUEST_TELEMETRY` (solicita telemetría inmediata con `FW_VERSION`). |
+| `BLE:07 00 01 0A 00` | Inyecta un comando crudo de 5 B del Perfil BLE v1 (`cmd_id`, `opcode`, `arg` en little-endian). |
+
+*Nota para collares en modo ahorro (`ESCUCHA_CONTINUA = 0`):* ejecutar primero el comando (`APP:*` o `BLE:*`) para encolarlo y luego pegar la siguiente trama de telemetría del collar; la Unidad lo transmitirá en su ventana de recepción.
+
+---
+
+### Consenso y decisiones de diseño
+
+* **Protocolo LoRa v1:** encabezado de 7 B (`AA 55`, versión `0x01`, tipo, largo `<= 64`, `DEV_ID` big-endian), telemetría base de 23 B, `CRC-16/CCITT-FALSE` y CRC físico obligatorio en hardware real (`433.175 MHz`, `BW 125 kHz`, `SF7`, `CR 4/5`, `SyncWord 0x12`, `14 dBm`).
+* **Vinculación por configuración (ADR 0010):** la Unidad acepta tramas de un único `DEV_ID` configurado y descarta el resto. No hay emparejamiento por radio ni broadcast.
+* **Extensiones TLV (ADR 0003):** se soporta el TLV común `0x01` (`FW_VERSION`). Cualquier TLV desconocido o de otro grupo se saltea según su campo `L` validando límites del buffer.
+* **Comandos, ventana RX e idempotencia (ADR 0002):** soporta los 3 comandos obligatorios (`SET_INTERVAL`, `FIND_ME`, `REQUEST_TELEMETRY`) y ACK fijo de 12 B (`OK`, `UNSUPPORTED`, `INVALID_PARAM`, `FAILED`). Con `ESCUCHA_CONTINUA = 0` los comandos se retienen en cola hasta la ventana RX posterior a la telemetría; con `1` se envían al instante con hasta 3 reintentos y mismo `CMD_ID`.
+* **Secuencia y reinicios (ADR 0006):** la Unidad filtra duplicados contra los últimos 4 `SEQ` y limpia ese historial al recibir `REINICIO = 1`. Hacia Ovenbird, `seq` se inicializa desde la hora UTC (sincronizada por NTP o cabecera HTTP `Date`) para que no se reinicie a `1` en cada corrida de Wokwi.
+* **Seguridad (ADR 0005):** sin cifrado ni MIC en el enlace LoRa (criterio KISS); la identidad y clave por dispositivo se cumplen en el tramo Unidad → Ovenbird mediante `bridgeToken`.
+* **Separación de responsabilidades (Variante Grupo 3):** la Unidad limita sus actuadores locales (LED/buzzer) a **pérdida de enlace** (`T_offline = max(2 * I + 30 s, 60 s)`, `60 s` por defecto) y **RSSI débil con histéresis** (`< -105 dBm` en 3 lecturas para activar LED fijo, `> -98 dBm` para recuperar). Las geocercas y alertas de zona se resuelven exclusivamente en el Backend.
+
+---
+
+### Parámetros físicos para hardware real (Arduino IDE)
+
+Al compilar fuera de Wokwi con módulos LoRa SX1278 / Ra-01 (desactivando el modo simulación serie en `radio.h`), tanto el Collar como la Unidad deben usar exactamente la configuración física del consenso:
+
+| Parámetro | Valor |
+| :--- | :--- |
+| Frecuencia | `433.175 MHz` |
+| Ancho de banda (BW) | `125 kHz` |
+| Spreading Factor (SF) | `SF7` |
+| Coding Rate (CR) | `4/5` |
+| Sync Word | `0x12` |
+| Potencia de TX | `14 dBm` |
+| Preámbulo | `8 símbolos` |
+| CRC de capa física | Activado (`LoRa.enableCrc()`) |
+
+---
+
+### Vectores HEX de prueba (Collar `0x0301`)
+
+Tramas válidas listas para pegar en el Monitor Serie de cualquier Unidad configurada con `DEV_ID = 0x0301` (ambas con `FIX = 3D`, `ESCUCHA_CONTINUA = 1`, `REINICIO = 1`, batería `100%`, `FIX_AGE = 0 s` y TLV `FW_VERSION = 1.0.0`):
+
+* **Punto 1 (`Seq: 1` — `-38.005600, -57.542600`, Mar del Plata):**
+```text
+AA 55 01 01 1C 03 01 00 01 16 FD BC 14 A0 FC 91 F8 38 64 00 00 01 03 01 00 00 7A DF

@@ -2,6 +2,8 @@ import { EventStreamContentType, fetchEventSource } from "@microsoft/fetch-event
 import { API_URL } from "@/lib/config";
 import { clearSession, getToken } from "@/lib/session";
 
+const IS_NGROK_API = /\.ngrok/i.test(API_URL);
+
 class FatalStreamError extends Error {}
 
 export interface AlertsStreamHandlers {
@@ -25,6 +27,7 @@ export function openAlertsStream({ fallbackToken, signal, onOpen, onEvent }: Ale
       const currentToken = getToken() ?? fallbackToken;
       const headers = new Headers(init?.headers);
       headers.set("Authorization", `Bearer ${currentToken}`);
+      if (IS_NGROK_API) headers.set("ngrok-skip-browser-warning", "true");
       return fetch(input, { ...init, headers });
     },
 

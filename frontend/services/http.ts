@@ -5,6 +5,7 @@ import { clearSession, getToken } from "@/lib/session";
 export { ApiError, errorMessage };
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const IS_NGROK_API = /\.ngrok/i.test(API_URL);
 
 interface RequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
@@ -26,6 +27,7 @@ function withTimeoutSignal(callerSignal?: AbortSignal | null): AbortSignal | und
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, auth = true, headers, signal, ...init } = options;
   const finalHeaders: Record<string, string> = { Accept: "application/json", ...(headers as Record<string, string>) };
+  if (IS_NGROK_API) finalHeaders["ngrok-skip-browser-warning"] = "true";
 
   if (body !== undefined) finalHeaders["Content-Type"] = "application/json";
   if (auth) {

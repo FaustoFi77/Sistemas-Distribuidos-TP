@@ -59,6 +59,16 @@ function PetRow({
   );
 }
 
+/** Escapa HTML para `DeviceMap` (`@ovenbird/react` pasa `zone.label` a `L.circle.bindTooltip` como HTML). */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export default function MapaPage() {
   const { hasZones } = useCapabilities();
   const now = useNow(15_000);
@@ -69,22 +79,21 @@ export default function MapaPage() {
   const selected = linked.find((p) => p.id === selectedId) ?? linked[0] ?? null;
 
   const selectedZones = usePetZones(selected?.id, hasZones && !!selected);
-  const zonesSignature = (selectedZones.data ?? [])
-    .filter((z) => z.active)
-    .map((z) => `${z.id}:${z.centerLat}:${z.centerLon}:${z.radiusMeters}:${z.name}`)
-    .join("|");
+  const zonesSignature = JSON.stringify(
+    (selectedZones.data ?? [])
+      .filter((z) => z.active)
+      .map((z) => [z.id, z.centerLat, z.centerLon, z.radiusMeters, z.name]),
+  );
 
   const mapZones = useMemo<MapZone[] | undefined>(() => {
-    if (!zonesSignature) return undefined;
-    return zonesSignature.split("|").map((entry) => {
-      const [id, lat, lon, radius, ...nameParts] = entry.split(":");
-      return {
-        id,
-        center: [Number(lat), Number(lon)] as [number, number],
-        radiusM: Number(radius),
-        label: nameParts.join(":"),
-      };
-    });
+    const parsed = JSON.parse(zonesSignature) as Array<[string, number, number, number, string]>;
+    if (parsed.length === 0) return undefined;
+    return parsed.map(([id, lat, lon, radius, name]) => ({
+      id,
+      center: [lat, lon] as [number, number],
+      radiusM: radius,
+      label: escapeHtml(name),
+    }));
   }, [zonesSignature]);
 
   const deviceIds = useMemo(() => linked.map((p) => p.deviceId as string), [linked]);

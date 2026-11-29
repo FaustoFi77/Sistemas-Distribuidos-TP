@@ -16,6 +16,8 @@ Además de la funcionalidad base común a todos los grupos (cuentas de usuario, 
 
 ## Arquitectura
 
+![Diagrama de arquitectura del sistema](./docs/arquitectura.jpg)
+
 El sistema se divide en cinco componentes conectados a través de Ovenbird IoT Cloud:
 
 | Componente | Responsabilidad |
@@ -33,6 +35,7 @@ Flujo principal de datos: `Collar -> Unidad (LoRa) -> Ovenbird Smart (BLE) -> Ov
 - `firmware/`: código del collar (Arduino Nano), de la unidad del usuario (ESP32) y enlaces a los proyectos de Wokwi.
 - `backend/`: API NestJS, persistencia SQLite, motor de monitoreo de zonas/enlace y pruebas con Jest.
 - `frontend/`: aplicación web Next.js, formularios validados, mapa interactivo y panel de alertas.
+- `docs/`: diagrama de arquitectura del sistema.
 - `.github/workflows/ci.yml`: integración continua (lint, tests y build de backend y frontend).
 
 ## Cómo ejecutar en local

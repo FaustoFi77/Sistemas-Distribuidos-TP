@@ -32,9 +32,9 @@ const uint8_t MAX_COLA_CMD         = 4;
 const uint8_t MAX_REINTENTOS_CONT  = 3;
 
 #ifdef RADIO_MODO_SIM_HEX
-  const unsigned long INTERVALO_REINTENTO_MS = 15000UL; // Margen para copiar/pegar en Wokwi
+const unsigned long INTERVALO_REINTENTO_MS = 15000UL; // Margen para copiar/pegar en Wokwi
 #else
-  const unsigned long INTERVALO_REINTENTO_MS = 1000UL;  // Consenso real (3 veces cada 1 s)
+const unsigned long INTERVALO_REINTENTO_MS = 1000UL;  // Consenso real (3 veces cada 1 s)
 #endif
 
 struct CmdPendiente {
@@ -393,8 +393,8 @@ void procesarTelemetria(const TramaTelemetria& t, unsigned long ahoraMs) {
   ultimaBateria = t.bateria;
   ultimoFixBle  = mapearFixLoraABle(t.fix);
   ultimoHdop    = (t.tieneGpsQuality && t.gpsHdopX100 != HDOP_DESCONOCIDO)
-                    ? ((float)t.gpsHdopX100 / 100.0f)
-                    : -1.0f;
+                  ? ((float)t.gpsHdopX100 / 100.0f)
+                  : -1.0f;
 
   if (t.fix != FIX_NONE) {
     ultimaTieneUbicacion = true;
@@ -617,6 +617,32 @@ void procesarAtajoConsola(const char* linea, unsigned long ahoraMs) {
     }
     return;
   }
+
+  if (strncmp(linea, "PAIR:", 5) == 0) {
+    const char* codigo = linea + 5;
+    while (*codigo == ' ') codigo++;
+    if (codigo[0] == '\0') {
+      LOG_PRINTLN(F("[PAIR] Usa PAIR:CODIGO (ej: PAIR:ABCD-1234)."));
+      return;
+    }
+    obEmparejarConCodigo(codigo, true);
+    return;
+  }
+
+  if (strncmp(linea, "TOKEN:", 6) == 0) {
+    const char* tok = linea + 6;
+    while (*tok == ' ') tok++;
+    if (tok[0] == '\0') {
+      LOG_PRINTLN(F("[TOKEN] Usa TOKEN:tu_bridge_token"));
+      return;
+    }
+    strncpy(obTokenActivo, tok, sizeof(obTokenActivo) - 1);
+    obTokenActivo[sizeof(obTokenActivo) - 1] = '\0';
+    obSeqNube = 0;
+    LOG_PRINTLN(F("[TOKEN] bridgeToken actualizado "));
+    return;
+  }
+
 }
 
 // ============================================================================
@@ -637,7 +663,7 @@ void setup() {
   protoEjecutarAutotest();
   ovenbirdIniciar();
 
-  LOG_PRINTLN(F("[ATAJOS WOKWI] RSSI:-120 | APP:FIND,10 | APP:INT,15 | APP:REQ | BLE:07 00 01 0A 00"));
+  LOG_PRINTLN(F("[ATAJOS WOKWI] PAIR:<cod> | TOKEN:<tok> | RSSI:-120 | APP:FIND,10 | APP:INT,15 | APP:REQ | BLE:07 00 01 0A 00"));
 }
 
 void loop() {
@@ -672,7 +698,7 @@ void loop() {
   }
 
   if (radioHayAtajo()) {
-    char linea[64];
+    char linea[96];
     if (radioLeerAtajo(linea, sizeof(linea))) {
       procesarAtajoConsola(linea, ahora);
     }

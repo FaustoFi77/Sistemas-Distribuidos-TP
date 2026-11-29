@@ -99,7 +99,11 @@ inline size_t radioRecibir(uint8_t* outBuf, size_t maxLen) {
       if (*p == '\0') continue;
 
       // Detectar atajos de simulación para la Unidad (RSSI:, APP:, BLE:)
-      if (strncmp(p, "RSSI:", 5) == 0 || strncmp(p, "APP:", 4) == 0 || strncmp(p, "BLE:", 4) == 0) {
+      if (strncmp(p, "RSSI:", 5) == 0 ||
+    strncmp(p, "APP:", 4)  == 0 ||
+    strncmp(p, "BLE:", 4)  == 0 ||
+    strncmp(p, "PAIR:", 5) == 0 ||
+    strncmp(p, "TOKEN:", 6) == 0) {
         strncpy(radioAtajoBuf, p, sizeof(radioAtajoBuf) - 1);
         radioAtajoBuf[sizeof(radioAtajoBuf) - 1] = '\0';
         radioAtajoPendiente = true;

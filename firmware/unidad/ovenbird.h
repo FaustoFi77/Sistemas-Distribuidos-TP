@@ -11,37 +11,32 @@
 #include "ble_profile.h"
 
 // ============================================================================
-// CONFIGURACIÓN DE OVENBIRD CLOUD (COMPLETAR ANTES DE DARLE PLAY)
+// CONFIGURACIÓN BASE DE OVENBIRD CLOUD (SIN CREDENCIALES HARDCODEADAS)
+// Emparejar en ejecución por Monitor Serie con: PAIR:<CODIGO> o TOKEN:<TOKEN>
 // ============================================================================
 static const char* OB_BASE_URL     = "https://iotplatform.ovenbirdconsulting.com.ar";
-static const char* OB_DEVICE_UID   = "g3-wokwi-Fausto";       // UID único de tu unidad simulada
-static const char* OB_DEVICE_NAME  = "Unidad Wokwi Julian";
+static const char* OB_DEVICE_UID   = "g3-wokwi";          // Prefijo base del UID
+static const char* OB_DEVICE_NAME  = "Unidad Wokwi G3";   // Nombre base en Ovenbird
 static const char* FW_VERSION      = "1.0.0-g3";
-
-// Opción A (primera vez): pegá el código de 10 min generado por Ovenbird o tu Backend
-static const char* OB_PAIRING_CODE = "";
-
-// Opción B (una vez emparejado): pegá acá el bridgeToken que imprimió la consola
-static const char* OB_BRIDGE_TOKEN = "Gopt0c3_8toXEq1BECUG_sorFHHbXHHAcQi38pUChdg";
 
 // Wi-Fi virtual de Wokwi (no cambiar)
 static const char* WIFI_SSID = "Wokwi-GUEST";
 static const char* WIFI_PASS = "";
 
 // ============================================================================
-// ESTRUCTURA COMPATIBLE CON Unidad.ino (SIN TOCAR Unidad.ino)
+// ESTRUCTURA COMPATIBLE CON Unidad.ino
 // ============================================================================
 struct ReporteOvenbird {
-  bool     tieneUbicacion;
-  double   lat;
-  double   lon;
-  uint8_t  batteryPct;
-  int      linkRssiDbm;
-  float    linkSnrDb;
-  bool     collarOnline;
-  float    hdop = -1.0f;
-  uint8_t  fix  = 3;
-  uint32_t ts   = 0;
+  bool        tieneUbicacion;
+  double      lat;
+  double      lon;
+  uint8_t     batteryPct;
+  int         linkRssiDbm;
+  float       linkSnrDb;
+  bool        collarOnline;
+  float       hdop      = -1.0f;
+  uint8_t     fix       = 3;
+  uint32_t    ts        = 0;
   uint16_t    fixAgeS   = 0;
   const char* fwVersion = nullptr;
 };
@@ -49,8 +44,9 @@ struct ReporteOvenbird {
 static char     obTokenActivo[256] = { 0 };
 static uint32_t obSeqNube          = 0;
 static bool     obWifiListo        = false;
+static char     obUidActivo[64]    = { 0 };
 
-// Helper que sigue usando Unidad.ino para el atajo manual BLE:...
+// Helper usado por Unidad.ino para el atajo manual BLE:...
 inline bool bleParsearCommand(const uint8_t* raw, size_t len, ob_command_t& out) {
   if (raw == nullptr || len != sizeof(ob_command_t)) return false;
   memcpy(&out, raw, sizeof(ob_command_t));
@@ -169,8 +165,25 @@ inline bool obConectarWifi() {
   return false;
 }
 
-inline bool obEmparejarConCodigo(const char* code) {
+inline bool obEmparejarConCodigo(const char* code, bool nuevoUid = false) {
   if (!obConectarWifi()) return false;
+
+  char nombreActivo[64];
+  if (nuevoUid || obUidActivo[0] == '\0') {
+    time_t ahora = time(nullptr);
+    if (ahora < 1700000000L) {
+      obSincronizarHoraDesdeHttp();
+      ahora = time(nullptr);
+    }
+    unsigned long sufijo = (ahora >= 1700000000L)
+                           ? (unsigned long)(ahora % 100000L)
+                           : (millis() % 100000UL);
+    snprintf(obUidActivo, sizeof(obUidActivo), "%s-%lu", OB_DEVICE_UID, sufijo);
+    snprintf(nombreActivo, sizeof(nombreActivo), "%s (%lu)", OB_DEVICE_NAME, sufijo);
+  } else {
+    strncpy(nombreActivo, OB_DEVICE_NAME, sizeof(nombreActivo) - 1);
+    nombreActivo[sizeof(nombreActivo) - 1] = '\0';
+  }
 
   WiFiClientSecure client;
   client.setInsecure();
@@ -188,10 +201,12 @@ inline bool obEmparejarConCodigo(const char* code) {
   char body[256];
   snprintf(body, sizeof(body),
            "{\"code\":\"%s\",\"productId\":\"%s\",\"uid\":\"%s\",\"name\":\"%s\"}",
-           code, OB_PRODUCT_ID, OB_DEVICE_UID, OB_DEVICE_NAME);
+           code, OB_PRODUCT_ID, obUidActivo, nombreActivo);
 
   Serial.print(F("[OVENBIRD PAIR] POST "));
-  Serial.println(url);
+  Serial.print(url);
+  Serial.print(F(" | UID: "));
+  Serial.println(obUidActivo);
 
   int status = http.POST((uint8_t*)body, strlen(body));
   String resp = http.getString();
@@ -204,7 +219,9 @@ inline bool obEmparejarConCodigo(const char* code) {
 
   if (status >= 200 && status < 300) {
     if (obExtraerCampoJson(resp, "bridgeToken", obTokenActivo, sizeof(obTokenActivo))) {
-      Serial.println(F("[OVENBIRD PAIR] Emparejado OK. Copia este token en OB_BRIDGE_TOKEN:"));
+      obSeqNube = 0;
+      Serial.println(F("[OVENBIRD PAIR] Emparejado y activo en RAM (no hace falta reiniciar Wokwi)."));
+      Serial.print(F("[OVENBIRD PAIR] Token (guardar localmente para reusar con TOKEN:): "));
       Serial.println(obTokenActivo);
       return true;
     }
@@ -217,28 +234,21 @@ inline bool obEmparejarConCodigo(const char* code) {
 // INTERFAZ PÚBLICA (LLAMADA POR Unidad.ino)
 // ============================================================================
 inline void ovenbirdIniciar() {
+  strncpy(obUidActivo, OB_DEVICE_UID, sizeof(obUidActivo) - 1);
+  obUidActivo[sizeof(obUidActivo) - 1] = '\0';
+
   Serial.print(F("[OVENBIRD WIFI] Producto: "));
   Serial.print(OB_PRODUCT_ID);
-  Serial.print(F(" | UID: "));
-  Serial.print(OB_DEVICE_UID);
+  Serial.print(F(" | UID base: "));
+  Serial.print(obUidActivo);
   Serial.print(F(" | FW: "));
   Serial.println(FW_VERSION);
 
   if (!obConectarWifi()) return;
-
-  if (OB_BRIDGE_TOKEN[0] != '\0') {
-    strncpy(obTokenActivo, OB_BRIDGE_TOKEN, sizeof(obTokenActivo) - 1);
-    obTokenActivo[sizeof(obTokenActivo) - 1] = '\0';
-    Serial.println(F("[OVENBIRD WIFI] Usando OB_BRIDGE_TOKEN configurado."));
-  } else if (OB_PAIRING_CODE[0] != '\0') {
-    obEmparejarConCodigo(OB_PAIRING_CODE);
-  } else {
-    Serial.println(F("[OVENBIRD WIFI] ATENCION: Completa OB_PAIRING_CODE o OB_BRIDGE_TOKEN para enviar a la nube."));
-  }
+  Serial.println(F("[OVENBIRD WIFI] Sin credenciales cargadas. Envia PAIR:CODIGO o TOKEN:... por Monitor Serie."));
 }
 
 inline void ovenbirdLoop() {
-  // Reconexión automática si Wokwi-GUEST se cae momentáneamente
   if (WiFi.status() != WL_CONNECTED && obWifiListo) {
     obWifiListo = false;
     Serial.println(F("[WIFI] Conexion perdida, intentando reconectar..."));
@@ -251,10 +261,10 @@ inline void ovenbirdLoop() {
 
 inline void ovenbirdReportar(const ReporteOvenbird& r) {
   if (obTokenActivo[0] == '\0') {
-    Serial.println(F("[OVENBIRD INGEST] Omitido: falta bridgeToken."));
+    Serial.println(F("[OVENBIRD INGEST] Omitido: falta bridgeToken (usa PAIR:CODIGO o TOKEN:...)."));
     return;
   }
-if (!obConectarWifi()) return;
+  if (!obConectarWifi()) return;
 
   time_t ahoraEpoch = time(nullptr);
   if (ahoraEpoch < 1700000000L) {
@@ -268,31 +278,31 @@ if (!obConectarWifi()) return;
     obSeqNube++;
   }
 
-time_t tsReporte = ahoraEpoch;
+  time_t tsReporte = ahoraEpoch;
   if (r.tieneUbicacion && r.fixAgeS != 0xFFFF && (time_t)r.fixAgeS < tsReporte) {
     tsReporte -= (time_t)r.fixAgeS;
   }
 
   char tsField[32];
 #ifdef OB_TS_COMO_ISO8601
-  struct tm* tmUtc = gmtime(&ahoraEpoch);
+  struct tm* tmUtc = gmtime(&tsReporte);
   char isoBuf[25];
   strftime(isoBuf, sizeof(isoBuf), "%Y-%m-%dT%H:%M:%SZ", tmUtc);
   snprintf(tsField, sizeof(tsField), "\"%s\"", isoBuf);
 #else
-  snprintf(tsField, sizeof(tsField), "%lu", (unsigned long)ahoraEpoch);
+  snprintf(tsField, sizeof(tsField), "%lu", (unsigned long)tsReporte);
 #endif
-// Mapear fix numérico (BLE) al enum de texto que espera Ovenbird Cloud
+
   const char* fixStr = "none";
   if (r.fix == 3)      fixStr = "3d";
   else if (r.fix == 2) fixStr = "2d";
 
-  // Redondear SNR a entero con signo (-128..127)
   int snrInt = (int)(r.linkSnrDb >= 0.0f ? (r.linkSnrDb + 0.5f) : (r.linkSnrDb - 0.5f));
   if (snrInt < -128) snrInt = -128;
   if (snrInt > 127)  snrInt = 127;
 
-  // Armar bloque dps dinámicamente según campos disponibles
+  const char* fwReporte = (r.fwVersion != nullptr) ? r.fwVersion : FW_VERSION;
+
   char dps[320];
   size_t pos = 0;
   pos += snprintf(dps + pos, sizeof(dps) - pos, "{");
@@ -315,7 +325,8 @@ time_t tsReporte = ahoraEpoch;
 
   pos += snprintf(dps + pos, sizeof(dps) - pos,
                   "\"link_rssi_dbm\":%d,\"link_snr_db\":%d,\"collar_online\":%s,\"fw_version\":\"%s\"}",
-                  r.linkRssiDbm, snrInt, r.collarOnline ? "true" : "false", FW_VERSION);
+                  r.linkRssiDbm, snrInt, r.collarOnline ? "true" : "false", fwReporte);
+
   char payload[480];
   snprintf(payload, sizeof(payload),
            "{\"reports\":[{\"seq\":%lu,\"ts\":%s,\"dps\":%s}]}",
@@ -323,6 +334,7 @@ time_t tsReporte = ahoraEpoch;
 
   Serial.print(F("[OVENBIRD INGEST] Payload: "));
   Serial.println(payload);
+
   WiFiClientSecure client;
   client.setInsecure();
 
@@ -341,10 +353,6 @@ time_t tsReporte = ahoraEpoch;
   String resp = http.getString();
   http.end();
 
-  Serial.print(F("[OVENBIRD INGEST] HTTP "));
-  Serial.print(status);
-  Serial.print(F(" | Seq:"));
-  Serial.println(obSeqNube);
   Serial.print(F("[OVENBIRD INGEST] HTTP "));
   Serial.print(status);
   Serial.print(F(" | Seq:"));

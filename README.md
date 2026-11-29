@@ -32,10 +32,12 @@ Flujo principal de datos: `Collar -> Unidad (LoRa) -> Ovenbird Smart (BLE) -> Ov
 
 ### Estructura del repositorio
 
-- `firmware/`: código del collar (Arduino Nano), de la unidad del usuario (ESP32) y enlaces a los proyectos de Wokwi.
+- `firmware/collar/`: firmware del collar (Arduino Nano, GPS NMEA, protocolo LoRa v1 y simulación Wokwi).
+- `firmware/unidad/`: firmware de la unidad del usuario (ESP32, protocolo LoRa v1, perfil BLE v1 e ingesta HTTPS hacia Ovenbird).
 - `backend/`: API NestJS, persistencia SQLite, motor de monitoreo de zonas/enlace y pruebas con Jest.
 - `frontend/`: aplicación web Next.js, formularios validados, mapa interactivo y panel de alertas.
 - `docs/`: diagrama de arquitectura del sistema.
+- `Acuerdo de interoperabilidad.pdf`: especificación común acordada entre grupos.
 - `.github/workflows/ci.yml`: integración continua (lint, tests y build de backend y frontend).
 
 ## Cómo ejecutar en local
@@ -121,19 +123,12 @@ npm run build
 - **Mantenibilidad y pruebas:** el backend está separado por módulos de dominio desacoplados con un bus de eventos interno (`DomainEventsService`), y el frontend sigue una arquitectura de tres capas (`services/` -> `hooks/` -> UI) con el SDK `@ovenbird/react` aislado en un único componente. Las funciones críticas cuentan con pruebas unitarias (dependencias mockeadas) y pruebas E2E HTTP en memoria con Jest.
 - **Eficiencia y observabilidad:** el backend registra cada request HTTP mediante `LoggerMiddleware` (método, ruta, código de estado y duración, sin registrar encabezados `Authorization` ni cuerpos de solicitud), expone `GET /api/v1/health` y cuenta con verificación automática en `.github/workflows/ci.yml`. En el collar, la trama binaria compacta de 23 bytes, el intervalo de reporte configurable (`SET_INTERVAL`) y el modo de escucha (`ESCUCHA_CONTINUA`) reducen el uso del canal de radio y el consumo energético.
 
-## Documentación por componente
-
-- [README del Backend](./backend/README.md)
-- [README del Frontend](./frontend/README.md)
-- [Enlace Wokwi Collar](https://wokwi.com/projects/481239021751634945)
-- [Enlace Wokwi Unidad de Usuario](https://wokwi.com/projects/481241563246494721)
-
 ## Firmware y simulación (Wokwi)
 
 El segmento embebido se divide en dos proyectos independientes de Wokwi que comparten las capas de protocolo (`protocolo.h`) y radio simulada (`radio.h`):
 
-* **`Collar/` (`Collar.ino`):** interpreta sentencias NMEA simuladas, arma tramas binarias de telemetría (protocolo LoRa v1) y responde comandos con confirmación (`ACK`). Su identificador fijo del grupo es `0x0301`.
-* **`Unidad de Usuario/` (`Unidad.ino`, `ovenbird.h`, `ble_profile.h`):** ESP32 que recibe las tramas del collar por puerto serie (`RadioSim`), valida integridad y secuencia, gestiona alertas locales de enlace/RSSI y publica la telemetría en **Ovenbird IoT Cloud** por Wi-Fi (`Wokwi-GUEST` → HTTPS `/v1/ingest`).
+* **`firmware/collar/` (`Collar.ino`):** interpreta sentencias NMEA simuladas, arma tramas binarias de telemetría (protocolo LoRa v1) y responde comandos con confirmación (`ACK`). Su identificador fijo del grupo es `0x0301`.
+* **`firmware/unidad/` (`Unidad.ino`, `ovenbird.h`, `ble_profile.h`):** ESP32 que recibe las tramas del collar por puerto serie (`RadioSim`), valida integridad y secuencia, gestiona alertas locales de enlace/RSSI y publica la telemetría en **Ovenbird IoT Cloud** por Wi-Fi (`Wokwi-GUEST` -> HTTPS `/v1/ingest`).
 
 Al iniciar la Unidad en Wokwi ejecuta un autotest interno contra los vectores del protocolo (`9/9 PASS`).
 
@@ -155,21 +150,25 @@ No hace falta modificar lógica ni parsers. Según el consenso, toda prueba entr
 | Qué se va a probar | Archivo | Variables a modificar | Notas |
 | :--- | :--- | :--- | :--- |
 | **Collar de otro grupo → Nuestra Unidad** | `Unidad.ino` | `GRUPO_COLLAR_VINCULADO`<br>`NUM_COLLAR_VINCULADO` | Forma `DEV_ID = (grupo << 8) \| collar` (ej.: Grupo 2, collar 1 → `2, 1` = `0x0201`). **Nunca se modifica el `DEV_ID` del Collar.** |
-| **Nuestra Unidad → Backend/cuenta nueva** | `ovenbird.h` | `OB_DEVICE_UID`<br>`OB_PAIRING_CODE`<br>`OB_BRIDGE_TOKEN` | Usar un `OB_DEVICE_UID` nuevo para evitar que Ovenbird conserve un `createdAt` viejo fuera de la ventana de 10 min del Backend. |
+| **Nuestra Unidad -> Backend/cuenta nueva** | `ovenbird.h` + Monitor Serie | `OB_DEVICE_UID`<br>Comando `PAIR:<CODIGO>` | Usar un `OB_DEVICE_UID` nuevo para evitar que Ovenbird conserve un `createdAt` viejo fuera de la ventana de 10 min del Backend, y emparejar desde consola sin guardar claves en el código. |
 
-#### Emparejamiento con Ovenbird Cloud (`ovenbird.h`)
+#### Emparejamiento con Ovenbird Cloud (sin credenciales en el código)
 
-1. **Primera corrida:** generar un código de emparejamiento en el Frontend (vence a los 10 min), pegarlo en `OB_PAIRING_CODE`, dejar `OB_BRIDGE_TOKEN = ""` y dar **Play**. La consola imprimirá el `bridgeToken` asignado.
-2. **Corridas siguientes:** detener Wokwi, vaciar `OB_PAIRING_CODE`, pegar el token en `OB_BRIDGE_TOKEN` y volver a dar **Play**. Vincular la unidad a una mascota desde el Frontend.
+Por seguridad, `OB_PAIRING_CODE` y `OB_BRIDGE_TOKEN` se mantienen vacíos (`""`) en `firmware/unidad/ovenbird.h` (tanto en el repositorio como en Wokwi). El emparejamiento se hace en tiempo de ejecución desde el Monitor Serie de la Unidad:
+
+1. **Primera corrida:** generar un código de emparejamiento en el Frontend (vence a los 10 min), iniciar la simulación en Wokwi y enviar `PAIR:<CODIGO>` por el Monitor Serie. La Unidad solicita el `bridgeToken` a Ovenbird y lo mantiene en memoria RAM; luego vincular la unidad a una mascota desde el Frontend.
+2. **Corridas siguientes:** si se reinicia Wokwi con la misma unidad ya registrada, enviar `TOKEN:<bridgeToken>` por el Monitor Serie (sin hardcodearlo en `ovenbird.h`).
 
 ---
 
 ### Comandos y pruebas por Monitor Serie (Unidad)
 
-Además de pegar tramas HEX del Collar, el Monitor Serie de la Unidad acepta atajos para simular eventos de radio y comandos desde la app:
+Además de pegar tramas HEX del Collar, el Monitor Serie de la Unidad acepta atajos para emparejamiento, simulación de radio y comandos desde la app:
 
 | Comando en consola | Acción |
 | :--- | :--- |
+| `PAIR:ABC-123` | Empareja la unidad con Ovenbird usando un código vigente de 10 min y guarda el `bridgeToken` en RAM. |
+| `TOKEN:<bridgeToken>` | Carga en RAM un `bridgeToken` ya emitido sin modificar el código fuente. |
 | `RSSI:-120` | Cambia el RSSI simulado (dBm) para probar advertencia de señal débil. |
 | `APP:FIND,10` | Emite comando `FIND_ME` por `10` s (`0..60`; `0` apaga). |
 | `APP:INT,15` | Emite comando `SET_INTERVAL` a `15` s (`5..3600`) y ajusta `T_offline` al recibir `ACK_OK`. |
@@ -211,8 +210,17 @@ Al compilar fuera de Wokwi con módulos LoRa SX1278 / Ra-01 (desactivando el mod
 
 ### Vectores HEX de prueba (Collar `0x0301`)
 
-Tramas válidas listas para pegar en el Monitor Serie de cualquier Unidad configurada con `DEV_ID = 0x0301` (ambas con `FIX = 3D`, `ESCUCHA_CONTINUA = 1`, `REINICIO = 1`, batería `100%`, `FIX_AGE = 0 s` y TLV `FW_VERSION = 1.0.0`):
+Trama válida lista para pegar en el Monitor Serie de cualquier Unidad configurada con `DEV_ID = 0x0301` (`FIX = 3D`, `ESCUCHA_CONTINUA = 1`, `REINICIO = 1`, batería `100%`, `FIX_AGE = 0 s` y TLV `FW_VERSION = 1.0.0`):
 
-* **Punto 1 (`Seq: 1` — `-38.005600, -57.542600`, Mar del Plata):**
+* **Punto 1 (`Seq: 1`, `-38.005600, -57.542600`, Mar del Plata):**
 ```text
 AA 55 01 01 1C 03 01 00 01 16 FD BC 14 A0 FC 91 F8 38 64 00 00 01 03 01 00 00 7A DF
+```
+
+## Documentación y enlaces
+
+- [README del Backend](./backend/README.md)
+- [README del Frontend](./frontend/README.md)
+- [Acuerdo de interoperabilidad (PDF)](./Acuerdo%20de%20interoperabilidad.pdf)
+- [Proyecto Wokwi - Collar](https://wokwi.com/projects/481239021751634945)
+- [Proyecto Wokwi - Unidad de Usuario](https://wokwi.com/projects/481241563246494721)

@@ -14,15 +14,15 @@ const uint8_t  FW_MAJOR        = 1;
 const uint8_t  FW_MINOR        = 0;
 const uint8_t  FW_PATCH        = 0;
 
-// Pines de actuadores (ajustar si tu diagram.json usa otros pines)
+
 const int PIN_LED    = 7;
 const int PIN_BUZZER = 8;
 
-// Intervalo inicial de reporte (5..3600 s)
+// Intervalo inicial de reporte (5 a 3600)
 unsigned long intervaloReporteMs = 5000UL;
 
 // ============================================================================
-// SIMULACIÓN DE RUTA NMEA EN MAR DEL PLATA (pasa por TinyGPS++)
+// SIMULACIÓN DE RUTA NMEA EN MAR DEL PLATA
 // ============================================================================
 struct PuntoRutaNmea {
   const char* latNmea; // DDMM.MMMM (Sur)
@@ -30,7 +30,7 @@ struct PuntoRutaNmea {
   bool        conFix;
 };
 
-// Ruta de prueba para Variante 3:
+
 // 0-1: adentro de Casa (-38.0055, -57.5426) | 2-4: afuera (~390 m) | 5: vuelve a Casa
 const PuntoRutaNmea RUTA_MDP[] = {
   { "3800.3300", "05732.5560", true }, // -38.0055, -57.5426 (Casa)
@@ -240,7 +240,7 @@ void actualizarFindMe(unsigned long ahoraMs) {
     return;
   }
 
-  // Pulso cada 250 ms sin usar delay()
+  // Pulso cada 250 ms
   if (ahoraMs - tUltimoParpadeoMs >= 250UL) {
     tUltimoParpadeoMs = ahoraMs;
     estadoBuzzerLed = !estadoBuzzerLed;
@@ -356,10 +356,10 @@ void setup() {
 void loop() {
   unsigned long ahora = millis();
 
-  // 1. Mantener temporizador de FIND_ME sin bloquear
+  //Mantener temporizador de FIND_ME sin bloquear
   actualizarFindMe(ahora);
 
-  // 2. Atender tramas entrantes (solo comandos destinados a nuestro DEV_ID)
+  //Atender tramas entrantes (solo comandos destinados a nuestro DEV_ID)
   size_t rxLen = radioRecibir(bufRx, sizeof(bufRx));
   if (rxLen > 0) {
     TramaComando cmd;
@@ -370,7 +370,7 @@ void loop() {
     }
   }
 
-  // 3. Envío periódico de telemetría
+  // Envío periódico de telemetría
   if (ahora - tUltimoEnvioMs >= intervaloReporteMs) {
     tUltimoEnvioMs = ahora;
     actualizarGpsDesdeRuta(ahora);

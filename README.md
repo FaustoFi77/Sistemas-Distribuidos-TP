@@ -120,7 +120,6 @@ npm run build
 
 ## Documentación por componente
 
-- [README del Firmware](./firmware/README.md)
 - [README del Backend](./backend/README.md)
 - [README del Frontend](./frontend/README.md)
 

@@ -122,6 +122,8 @@ npm run build
 
 - [README del Backend](./backend/README.md)
 - [README del Frontend](./frontend/README.md)
+- [Enlace Wokwi Collar](https://wokwi.com/projects/481239021751634945)
+- [Enlace Wokwi Unidad de Usuario](https://wokwi.com/projects/481241563246494721)
 
 ## Firmware y simulación (Wokwi)
 

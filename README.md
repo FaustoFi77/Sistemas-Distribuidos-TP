@@ -30,6 +30,7 @@ Flujo principal de datos: `Collar -> Unidad (LoRa) -> Ovenbird Smart (BLE) -> Ov
 
 ### Estructura del repositorio
 
+- `firmware/`: código del collar (Arduino Nano), de la unidad del usuario (ESP32) y enlaces a los proyectos de Wokwi.
 - `backend/`: API NestJS, persistencia SQLite, motor de monitoreo de zonas/enlace y pruebas con Jest.
 - `frontend/`: aplicación web Next.js, formularios validados, mapa interactivo y panel de alertas.
 - `.github/workflows/ci.yml`: integración continua (lint, tests y build de backend y frontend).
@@ -118,6 +119,7 @@ npm run build
 
 ## Documentación por componente
 
+- [README del Firmware](./firmware/README.md)
 - [README del Backend](./backend/README.md)
 - [README del Frontend](./frontend/README.md)
 

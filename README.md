@@ -145,19 +145,19 @@ Al iniciar la Unidad en Wokwi ejecuta un autotest interno contra los vectores de
 
 ### Qué cambiar para pruebas cruzadas (interoperabilidad)
 
-No hace falta modificar lógica ni parsers. Según el consenso, toda prueba entre grupos se resuelve ajustando parámetros de configuración:
+No hace falta modificar lógica ni parsers. Según el consenso, toda prueba entre grupos se resuelve ajustando parámetros de configuración o comandos de consola:
 
-| Qué se va a probar | Archivo | Variables a modificar | Notas |
+| Qué se va a probar | Dónde cambiarlo | Qué modificar | Notas |
 | :--- | :--- | :--- | :--- |
 | **Collar de otro grupo → Nuestra Unidad** | `Unidad.ino` | `GRUPO_COLLAR_VINCULADO`<br>`NUM_COLLAR_VINCULADO` | Forma `DEV_ID = (grupo << 8) \| collar` (ej.: Grupo 2, collar 1 → `2, 1` = `0x0201`). **Nunca se modifica el `DEV_ID` del Collar.** |
-| **Nuestra Unidad -> Backend/cuenta nueva** | `ovenbird.h` + Monitor Serie | `OB_DEVICE_UID`<br>Comando `PAIR:<CODIGO>` | Usar un `OB_DEVICE_UID` nuevo para evitar que Ovenbird conserve un `createdAt` viejo fuera de la ventana de 10 min del Backend, y emparejar desde consola sin guardar claves en el código. |
+| **Nuestra Unidad → Backend/cuenta nueva** | Monitor Serie | `PAIR:<CODIGO>` | Genera un sufijo único sobre `OB_DEVICE_UID` automáticamente (evita quedar fuera de la ventana de 10 min del Backend) y guarda el `bridgeToken` en RAM sin tocar código. |
 
 #### Emparejamiento con Ovenbird Cloud (sin credenciales en el código)
 
-Por seguridad, `OB_PAIRING_CODE` y `OB_BRIDGE_TOKEN` se mantienen vacíos (`""`) en `firmware/unidad/ovenbird.h` (tanto en el repositorio como en Wokwi). El emparejamiento se hace en tiempo de ejecución desde el Monitor Serie de la Unidad:
+Por seguridad, `firmware/unidad/ovenbird.h` no contiene constantes ni credenciales de emparejamiento ni tokens hardcodeados. Todo se inyecta en tiempo de ejecución desde el Monitor Serie de la Unidad:
 
-1. **Primera corrida:** generar un código de emparejamiento en el Frontend (vence a los 10 min), iniciar la simulación en Wokwi y enviar `PAIR:<CODIGO>` por el Monitor Serie. La Unidad solicita el `bridgeToken` a Ovenbird y lo mantiene en memoria RAM; luego vincular la unidad a una mascota desde el Frontend.
-2. **Corridas siguientes:** si se reinicia Wokwi con la misma unidad ya registrada, enviar `TOKEN:<bridgeToken>` por el Monitor Serie (sin hardcodearlo en `ovenbird.h`).
+1. **Primera corrida:** generar un código de emparejamiento en el Frontend (vence a los 10 min), iniciar la simulación en Wokwi y enviar `PAIR:<CODIGO>` por el Monitor Serie. La Unidad se registra con un UID único, asigna el `bridgeToken` en memoria RAM y queda lista sin reiniciar; luego vincular la unidad a una mascota desde el Frontend.
+2. **Corridas siguientes:** si se reinicia Wokwi y se quiere reutilizar la misma unidad ya vinculada, enviar `TOKEN:<bridgeToken>` por el Monitor Serie (guardando el token localmente, fuera del repositorio).
 
 ---
 
@@ -186,7 +186,8 @@ Además de pegar tramas HEX del Collar, el Monitor Serie de la Unidad acepta ata
 * **Extensiones TLV (ADR 0003):** se soporta el TLV común `0x01` (`FW_VERSION`). Cualquier TLV desconocido o de otro grupo se saltea según su campo `L` validando límites del buffer.
 * **Comandos, ventana RX e idempotencia (ADR 0002):** soporta los 3 comandos obligatorios (`SET_INTERVAL`, `FIND_ME`, `REQUEST_TELEMETRY`) y ACK fijo de 12 B (`OK`, `UNSUPPORTED`, `INVALID_PARAM`, `FAILED`). Con `ESCUCHA_CONTINUA = 0` los comandos se retienen en cola hasta la ventana RX posterior a la telemetría; con `1` se envían al instante con hasta 3 reintentos y mismo `CMD_ID`.
 * **Secuencia y reinicios (ADR 0006):** la Unidad filtra duplicados contra los últimos 4 `SEQ` y limpia ese historial al recibir `REINICIO = 1`. Hacia Ovenbird, `seq` se inicializa desde la hora UTC (sincronizada por NTP o cabecera HTTP `Date`) para que no se reinicie a `1` en cada corrida de Wokwi.
-* **Seguridad (ADR 0005):** sin cifrado ni MIC en el enlace LoRa (criterio KISS); la identidad y clave por dispositivo se cumplen en el tramo Unidad → Ovenbird mediante `bridgeToken`.
+* **Seguridad (ADR 0005):** sin cifrado ni MIC en el enlace LoRa (criterio KISS); la identidad y clave por dispositivo se cumplen en el tramo Unidad → Ovenbird mediante `bridgeToken` inyectado únicamente en ejecución (`PAIR:` / `TOKEN:`), sin secretos hardcodeados en el repositorio.
+* **Marca de tiempo y firmware:** al publicar en `/v1/ingest`, la Unidad calcula `ts = ahora - FIX_AGE` para ubicaciones diferidas y reenvía en `fw_version` la versión informada por el collar en el TLV `0x01`.
 * **Separación de responsabilidades (Variante Grupo 3):** la Unidad limita sus actuadores locales (LED/buzzer) a **pérdida de enlace** (`T_offline = max(2 * I + 30 s, 60 s)`, `60 s` por defecto) y **RSSI débil con histéresis** (`< -105 dBm` en 3 lecturas para activar LED fijo, `> -98 dBm` para recuperar). Las geocercas y alertas de zona se resuelven exclusivamente en el Backend.
 
 ---

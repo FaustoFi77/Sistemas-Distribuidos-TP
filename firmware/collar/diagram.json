@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "author": "Gonzalo Agurto",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "wokwi-arduino-nano", "id": "nano", "top": -24, "left": -86.9, "attrs": {} },
+    {
+      "type": "wokwi-led",
+      "id": "led1",
+      "top": -157.2,
+      "left": -149.8,
+      "attrs": { "color": "red" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": -92.05,
+      "left": -76.8,
+      "attrs": { "value": "220" }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz1",
+      "top": -208.8,
+      "left": 11.4,
+      "attrs": { "volume": "0.1" }
+    }
+  ],
+  "connections": [
+    [ "r1:2", "nano:7", "green", [ "v38.4", "h-10.8" ] ],
+    [ "led1:A", "r1:1", "green", [ "v0" ] ],
+    [ "led1:C", "nano:GND.1", "black", [ "v192", "h173.2" ] ],
+    [ "bz1:1", "nano:GND.2", "black", [ "v0" ] ],
+    [ "bz1:2", "nano:8", "red", [ "v76.8", "h-77.2" ] ]
+  ],
+  "dependencies": {}
+}
